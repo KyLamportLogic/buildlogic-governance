@@ -25,6 +25,9 @@ permissions:
 jobs:
   level-a:
     runs-on: ubuntu-latest
+    env:
+      A11Y_CONFIG_PATH: ${{ inputs.config-path }}
+      A11Y_EXEMPT_PATH: ${{ inputs.exempt-path }}
     steps:
       # Caller repo checkout
       - name: Checkout caller repo
@@ -50,8 +53,8 @@ jobs:
         id: classify
         run: |
           node .governance/specs/accessibility-enforcement/scripts/run-a11y-gate.js \
-            --config "${{ inputs.config-path }}" \
-            --exempt "${{ inputs.exempt-path }}" \
+            --config "$A11Y_CONFIG_PATH" \
+            --exempt "$A11Y_EXEMPT_PATH" \
             --probe-only > probe.txt 2>&1 || true
           cat probe.txt
           # Determine if this is a UI repo that needs a build + scans.
@@ -63,8 +66,8 @@ jobs:
       - name: Build & start preview (UI only)
         if: steps.classify.outputs.mode == 'ui'
         run: |
-          BUILD=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync('${{ inputs.config-path }}','utf8'));process.stdout.write(c.config.build||'')")
-          PREVIEW=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync('${{ inputs.config-path }}','utf8'));process.stdout.write(c.config.preview||'')")
+          BUILD=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync(process.env.A11Y_CONFIG_PATH,'utf8'));process.stdout.write(c.config.build||'')")
+          PREVIEW=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync(process.env.A11Y_CONFIG_PATH,'utf8'));process.stdout.write(c.config.preview||'')")
           echo "Running build: $BUILD"
           bash -lc "$BUILD"
           echo "Starting preview: $PREVIEW"
@@ -74,7 +77,7 @@ jobs:
       - name: Run axe-core (UI only)
         if: steps.classify.outputs.mode == 'ui'
         run: |
-          URLS=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync('${{ inputs.config-path }}','utf8'));process.stdout.write((c.config.urls||[]).join(' '))")
+          URLS=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync(process.env.A11Y_CONFIG_PATH,'utf8'));process.stdout.write((c.config.urls||[]).join(' '))")
           CHROME_BIN=""
           for candidate in google-chrome google-chrome-stable chromium chromium-browser /opt/google/chrome/chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
             if command -v "$candidate" >/dev/null 2>&1; then
@@ -146,7 +149,7 @@ jobs:
       - name: Run Lighthouse CI (UI only)
         if: steps.classify.outputs.mode == 'ui'
         run: |
-          URLS=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync('${{ inputs.config-path }}','utf8'));process.stdout.write((c.config.urls||[])[0]||'')")
+          URLS=$(node -e "const{classifyA11yConfig}=require('./.governance/specs/accessibility-enforcement/scripts/a11y-eval.js');const fs=require('fs');const c=classifyA11yConfig(fs.readFileSync(process.env.A11Y_CONFIG_PATH,'utf8'));process.stdout.write((c.config.urls||[])[0]||'')")
           npx --yes @lhci/cli@0.15.1 collect --url="$URLS" --numberOfRuns=1 || true
           SCORE=$(node -e "const fs=require('fs');try{const d=fs.readdirSync('.lighthouseci').filter(f=>f.endsWith('.json'));const r=JSON.parse(fs.readFileSync('.lighthouseci/'+d[0]));process.stdout.write(String(r.categories.accessibility.score))}catch(e){process.stdout.write('0')}")
           echo "LH_SCORE=$SCORE" >> "$GITHUB_ENV"
@@ -154,8 +157,8 @@ jobs:
       - name: Evaluate gate (deterministic)
         run: |
           node .governance/specs/accessibility-enforcement/scripts/run-a11y-gate.js \
-            --config "${{ inputs.config-path }}" \
-            --exempt "${{ inputs.exempt-path }}" \
+            --config "$A11Y_CONFIG_PATH" \
+            --exempt "$A11Y_EXEMPT_PATH" \
             --axe axe.json \
             --lighthouse "${LH_SCORE:-}" \
             --github-summary "$GITHUB_STEP_SUMMARY"
