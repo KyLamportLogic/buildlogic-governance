@@ -14,7 +14,7 @@
  */
 
 const fs = require("node:fs");
-const { execSync } = require("node:child_process");
+const { execFileSync } = require("node:child_process");
 const { evaluateDiffHygiene } = require("./diff-hygiene.js");
 
 function arg(name, def) {
@@ -36,9 +36,9 @@ function parseManifest() {
     .filter(Boolean);
 }
 
-function sh(cmd) {
+function git(args) {
   try {
-    return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return "";
   }
@@ -47,7 +47,7 @@ function sh(cmd) {
 function addedDependencies(base, head) {
   // Detect runtime deps added to any package.json in the diff.
   if (!base || !head) return [];
-  const diff = sh(`git diff ${base} ${head} -- '**/package.json' package.json`);
+  const diff = git(["diff", base, head, "--", "**/package.json", "package.json"]);
   const added = [];
   let inDeps = false;
   for (const line of diff.split("\n")) {
@@ -65,7 +65,7 @@ function perFileLines(base, head, files) {
   const out = {};
   if (!base || !head) return out;
   for (const f of files) {
-    const stat = sh(`git diff --numstat ${base} ${head} -- "${f}"`).trim();
+    const stat = git(["diff", "--numstat", base, head, "--", f]).trim();
     const parts = stat.split(/\s+/);
     const add = Number(parts[0]) || 0;
     const del = Number(parts[1]) || 0;
