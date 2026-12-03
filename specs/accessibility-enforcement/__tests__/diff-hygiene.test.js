@@ -96,3 +96,34 @@ test("prefix manifest entry covers nested files", () => {
 test("node_modules committed is a stray match", () => {
   assert.ok(matchStrayFiles(["node_modules/x/index.js"]).length > 0);
 });
+
+test("run-diff-hygiene does not invoke a shell on special filenames", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { execFileSync } = require("node:child_process");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dh-inj-"));
+  try {
+    const badName = "page$(touch injected).html";
+    const marker = path.join(tmp, "injected");
+    const script = path.resolve(__dirname, "../scripts/run-diff-hygiene.js");
+    execFileSync("git", ["init", "-q"], { cwd: tmp });
+    execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: tmp });
+    execFileSync("git", ["config", "user.name", "T"], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, "a.txt"), "1\n");
+    execFileSync("git", ["add", "a.txt"], { cwd: tmp });
+    execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"], { cwd: tmp });
+    const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmp, encoding: "utf8" }).trim();
+    fs.writeFileSync(path.join(tmp, badName), "x\n");
+    execFileSync("git", ["add", badName], { cwd: tmp });
+    execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "head"], { cwd: tmp });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmp, encoding: "utf8" }).trim();
+    execFileSync("node", [script, "--changed", badName, "--base", base, "--head", head], {
+      cwd: tmp,
+      env: { ...process.env, PR_BODY: `## Files touched\n- ${badName}\n` },
+    });
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
