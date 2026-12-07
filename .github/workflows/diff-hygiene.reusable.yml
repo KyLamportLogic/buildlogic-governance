@@ -42,10 +42,37 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
           CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" || git diff --name-only HEAD~1 HEAD)
+          EXTRA_ARGS=()
+          if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ ! -f .pr-scope ] && ! printf '%s\n' "$PR_BODY" | grep -qiE '^##[[:space:]]*Files touched'; then
+            TMP_SCOPE=$(mktemp)
+            trap 'rm -f "$TMP_SCOPE"' EXIT
+            BASE_SHA="$BASE_SHA" CHANGED="$CHANGED" TMP_SCOPE="$TMP_SCOPE" node -e '
+              const { execFileSync } = require("node:child_process");
+              const fs = require("node:fs");
+              const files = (process.env.CHANGED || "").split("\n").map((s) => s.trim()).filter(Boolean);
+              const allowRe = /^(?:.+\/)?(?:package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|uv\.lock|poetry\.lock|Cargo\.lock|go\.sum|pyproject\.toml|requirements[^/]*\.txt)$|^\.github\/workflows\/[^/]+\.ya?ml$/;
+              if (files.length > 0 && files.every((f) => allowRe.test(f))) {
+                const entries = [...files];
+                for (const f of files) {
+                  if (!/(^|\/)package\.json$/.test(f)) continue;
+                  try {
+                    const prev = JSON.parse(execFileSync("git", ["show", `${process.env.BASE_SHA}:${f}`], { encoding: "utf8" }));
+                    for (const k of Object.keys(prev.dependencies || {})) entries.push(k);
+                  } catch {}
+                }
+                fs.writeFileSync(process.env.TMP_SCOPE, entries.join("\n") + "\n", "utf8");
+              }
+            '
+            if [ -s "$TMP_SCOPE" ]; then
+              EXTRA_ARGS=(--manifest-file "$TMP_SCOPE")
+            fi
+          fi
           node .governance/specs/accessibility-enforcement/scripts/run-diff-hygiene.js \
             --changed "$(echo "$CHANGED" | tr '\n' ',')" \
             --base "$BASE_SHA" --head "$HEAD_SHA" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
+            --github-summary "$GITHUB_STEP_SUMMARY" \
+            "${EXTRA_ARGS[@]}"
